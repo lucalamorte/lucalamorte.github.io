@@ -1,7 +1,7 @@
 // El portfolio como nivel. El muñequito espera debajo del texto de la portada; al tocarlo da una vuelta por el
 // retrato y cae sobre el título. Desde ahí se salta a la cara de Luca: la zambullida lo deja en un DAG que recorre
 // la experiencia, los productos y "more about me" (cada tarjeta es una tarea que corre mientras se lee, los
-// desplegables se abren solos, y una compuerta all_success cierra cada sección). El DAG desemboca en el bucket de S3, Airflow lo carga a Snowflake,
+// desplegables se abren solos, y una compuerta all_success cierra cada sección). El DAG desemboca en el bucket de S3, Airflow dispara la carga a Snowflake,
 // el warehouse se prende, dbt construye stage, integration y consumption, y Monte Carlo lo revisa a la salida.
 // Al final el dato entra como fila en una tabla, la tabla se vuelve reporte y del reporte sale el agente; ahí el
 // juego se apaga solo y la página queda marcada con lo leído. Se mueve con las flechas o con los controles del
@@ -271,7 +271,7 @@
     const ly = Math.max(fy - 44, g2.y + 18), low = node(mx, ly), exit = node(bx + bw / 2, ly, { exit: true });
     link(g2, low); link(low, exit);
 
-    // La tarea de Airflow carga el archivo hasta Snowflake (extract y load). La caja de Snowflake queda a la
+    // Airflow dispara la carga y Snowflake trae el archivo con COPY INTO. La caja de Snowflake queda a la
     // izquierda del contacto, que tiene lugar libre, con su piso justo arriba de los botones.
     const bounds = { l: Math.max(0, colL - 44), r: Math.min(W, colR + 44) };
     const ctBtn = box($('#contact .btn'));
@@ -414,6 +414,13 @@
     marks.push({ i: indexOf(path[path.length - 1]), s: len });
     return { pts, len, marks, end: path[path.length - 1], start: path[0] };
   }
+  // El punto exacto a una distancia del comienzo, entre dos muestras: sin esto, lo que se mueve avanza a saltos.
+  function pointAt(run, d) {
+    const { pts } = run, k = pts.findIndex(q => q.s >= d);
+    if (k < 1) return pts[k ? pts.length - 1 : 0];
+    const p = pts[k - 1], q = pts[k], u = (d - p.s) / ((q.s - p.s) || 1);
+    return { x: p.x + (q.x - p.x) * u, y: p.y + (q.y - p.y) * u };
+  }
   // Un camino suelto, dado por sus esquinas.
   const pathRun = corners => {
     const path = corners.map(([x, y]) => ({ x, y, links: [] }));
@@ -437,7 +444,7 @@
       let lit = 0;
       for (const m of run.marks) if (m.i <= reach) lit = m.s;
       const next = run.marks.find(m => m.i > reach);
-      if (next && next.i === going && run.marks[0].i <= reach) { let near = 1e9; for (const q of run.pts) { const d = Math.hypot(q.x - px, q.y - py); if (d < near) { near = d; run.head = q.s; } } lit = Math.max(lit, run.head); }
+      if (next && next.i === going && run.marks[0].i <= reach) { let near = 1e9; for (const q of run.pts) { const d = Math.hypot(q.x - px, q.y - py); if (d < near) { near = d; run.head = Math.max(0, Math.min(run.len, q.s + (px - q.x) * q.ny - (py - q.y) * q.nx)); } } lit = Math.max(lit, run.head); }
       const shut = (run.start.gate && !gateOpen(run.start)) || (run.end.gate && !gateOpen(run.end));
       drawStream(run, lit, now, shut);
     }
@@ -467,22 +474,24 @@
     ctx.globalAlpha = 1;
     const on = shown.filter(q => q.s <= lit);
     if (lit <= 0 || on.length < 2) return;
+    const tip = on[on.length - 1], end = pointAt(run, lit);
+    if (end.y > top && end.y < bottom) on.push({ ...end, nx: tip.nx, ny: tip.ny, s: lit });
     // Un resplandor ancho y muy tenue debajo: hace de brillo sin el costo de un desenfoque.
     ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(94,234,212,.07)'; ctx.lineWidth = amp * 2.6;
     ctx.beginPath(); on.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke();
     for (let g = 2; g >= 0; g--) {
       ctx.beginPath();
       on.forEach((q, k) => {
-        const pinch = Math.min(1, Math.min(q.s, lit - q.s) / 46), off = amp * pinch * (2 - pinch) * Math.sin(q.s / (30 + g * 5) + g * 2.1 - t * (1.5 + g * .25));
+        const pinch = Math.min(1, Math.min(q.s, lit - q.s) / 46), off = amp * pinch * (2 - pinch) * Math.sin(q.s / (30 + g * 5) + g * 2.1 - t * (3 + g * .5));
         const x = q.x + q.nx * off, y = q.y + q.ny * off; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
       });
-      ctx.strokeStyle = TINTS[g][0]; ctx.globalAlpha = [.85, .4, .6][g]; ctx.lineWidth = g ? 1 : 1.4; ctx.stroke();
+      ctx.strokeStyle = TINTS[g][0]; ctx.globalAlpha = [.85, .4, .6][g]; ctx.lineWidth = g ? 1.6 : 2; ctx.stroke();
     }
     ctx.globalAlpha = 1;
     // Los datos que corren por adentro.
     if (!still) for (let k = 0, gap = 150, d = (t * 70) % gap; d < lit; d += gap, k++) {
-      const q = run.pts.find(r => r.s >= d);
-      if (q && q.y > top && q.y < bottom) sparkle(q.x, q.y, 3.6, Math.min(1, Math.min(d, lit - d) / 24), t + k, k % 3);
+      const q = pointAt(run, d);
+      if (q.y > top && q.y < bottom) sparkle(q.x, q.y, 3.6, Math.min(1, Math.min(d, lit - d) / 24), t + k, k % 3);
     }
   }
   // Las tareas muestran su estado como en Airflow y las compuertas, cuántas de arriba ya corrieron.
@@ -513,10 +522,11 @@
     // Por dónde se puede seguir desde el nodo donde está parado.
     if (here && !(here.task && !here.done)) here.links.forEach(m => {
       if (here.gate && m.y > here.y && !gateOpen(here)) return;
-      const d = dirOf(here, m), [ux, uy] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[d], k = 20 + Math.sin(now / 250) * 2.5, r = 4;
+      const d = dirOf(here, m), [ux, uy] = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[d], u = still ? .5 : (now / 1100) % 1, k = 14 + u * 14, r = 4.5;
       const x = here.x + ux * k, y = here.y + uy * k;
-      ctx.save(); ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.6; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.shadowColor = 'rgba(94,234,212,.7)'; ctx.shadowBlur = 6;
-      ctx.beginPath(); ctx.moveTo(x - ux * r - uy * r, y - uy * r - ux * r); ctx.lineTo(x, y); ctx.lineTo(x - ux * r + uy * r, y - uy * r + ux * r); ctx.stroke(); ctx.restore();
+      // Avanza y se desvanece, una y otra vez.
+      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = Math.sin(Math.PI * u);
+      ctx.beginPath(); ctx.moveTo(x - ux * r - uy * r, y - uy * r - ux * r); ctx.lineTo(x, y); ctx.lineTo(x - ux * r + uy * r, y - uy * r + ux * r); ctx.strokeStyle = 'rgba(94,234,212,.22)'; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
     });
   }
   // El portal es un remolino: un núcleo claro, brazos en espiral que giran hacia adentro y un borde que ondula.
@@ -616,8 +626,8 @@
   function drawPipe(p, now) {
     // Se enciende con el archivo que va cargando, y queda encendido cuando ya llegó.
     drawStream(p.run, P.ride ? Math.min(P.ride.d, p.run.len) : !P.rail && P.y > p.mouth[1] + 20 ? p.run.len : 0, now);
-    pinwheel(p.label[0] + 8, p.label[1] - 5, 10, still ? 0 : now / 1000 * (P.ride ? 8 : 1), 1);
-    text('Airflow · load', p.label[0] + 24, p.label[1], '#f1f5f9', 'left', '600 13px "JetBrains Mono", monospace');
+    // Airflow orquesta; quien mueve el archivo de S3 a la tabla es Snowflake, con COPY INTO.
+    text('COPY INTO', p.label[0], p.label[1], '#f1f5f9', 'left', '600 13px "JetBrains Mono", monospace');
   }
   // Un copo de verdad: seis brazos con sus ramitas.
   function crystal(x, y, r, spin, a) {
@@ -906,10 +916,7 @@
 
   // ---------- física ----------
   function rideTo(d) {
-    const { pts, len } = level.pipe.run, k = pts.findIndex(q => q.s >= d);
-    if (k < 1) { const q = pts[k ? pts.length - 1 : 0]; return [q.x, q.y, d >= len]; }
-    const p = pts[k - 1], q = pts[k], u = (d - p.s) / ((q.s - p.s) || 1);
-    return [p.x + (q.x - p.x) * u, p.y + (q.y - p.y) * u, false];
+    const { run } = level.pipe, { x, y } = pointAt(run, d); return [x, y, d >= run.len];
   }
   // La zambullida arranca con la velocidad que traía el muñequito (caminando o en pleno salto).
   const DIVE_MAX = 640;
