@@ -423,6 +423,10 @@
   // Hasta qué nodo se llegó: volver para atrás no apaga lo ya recorrido.
   let reach = 0;
   const star4 = (x, y, r) => { ctx.moveTo(x, y - r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.quadraticCurveTo(x, y, x, y + r); ctx.quadraticCurveTo(x, y, x - r, y); ctx.quadraticCurveTo(x, y, x, y - r); };
+  const starTurned = (x, y, r, spin) => {
+    const c = Math.cos(spin) * r, n = Math.sin(spin) * r;
+    ctx.moveTo(x + n, y - c); ctx.quadraticCurveTo(x, y, x + c, y + n); ctx.quadraticCurveTo(x, y, x - n, y + c); ctx.quadraticCurveTo(x, y, x - c, y - n); ctx.quadraticCurveTo(x, y, x + n, y - c);
+  };
   const dice = k => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
   function drawEdges(nodes, now) {
     if (P.rail) reach = Math.max(reach, nodes.indexOf(P.rail.at));
@@ -443,15 +447,22 @@
     const t = still ? 0 : now / 1000, amp = W < 760 ? 2.6 : 4, top = scrollY - 30, bottom = scrollY + H + 30;
     const shown = run.pts.filter(q => q.y > top && q.y < bottom);
     if (!shown.length) return;
-    // El polvo: tres grupos que titilan a destiempo, cada uno en un solo trazo.
-    if (lit < run.len) for (let g = 0; g < 3; g++) {
-      ctx.beginPath();
+    // El polvo está vivo, como las chispas de Little Bit: cada estrella nace en el camino, flota hacia un costado
+    // mientras avanza y gira, y se apaga para nacer en otro punto. Cerca de él crecen y brillan más.
+    if (lit < run.len) {
+      const px = P.x + S / 2, py = P.y + S / 2, R = 120, drift = amp * 2.6, groups = [[], [], []], close = [[], [], []];
       run.pts.forEach((q, k) => {
-        if (k % 3 !== g || q.s < lit + 6 || q.y < top || q.y > bottom) return;
-        const a = dice(k + run.len), b = dice(k * 1.7 + 3), off = (a - .5) * amp * 1.5;
-        star4(q.x + q.nx * off, q.y + q.ny * off, b > .86 ? 3.4 : 1 + b * 1.3);
+        if (q.s < lit + 6 || q.y < top || q.y > bottom) return;
+        const a = dice(k + run.len), b = dice(k * 1.7 + 3), life = 2.2 + a * 2.4, age = t / life + b, turn = Math.floor(age), u = age - turn;
+        const side = dice(k * 2.3 + turn * 5.1 + 1) * 2 - 1, near = P.rail ? Math.max(0, 1 - Math.hypot(q.x - px, q.y - py) / R) : 0;
+        const off = side * (1 + drift * u), go = 12 * (u - .5), r = Math.sin(Math.PI * u) * (b > .86 ? 3.8 : 1.5 + b * 1.4) * (1 + near * 1.1);
+        if (r > .25) (near > .25 ? close : groups)[k % 3].push([q.x + q.nx * off + q.ny * go, q.y + q.ny * off - q.nx * go, r, side * 2 + u * 2.4 * (side < 0 ? -1 : 1)]);
       });
-      ctx.fillStyle = TINTS[g][0]; ctx.globalAlpha = (shut ? .3 : .55) * (.75 + .25 * Math.sin(t * 1.6 + g * 2.1)); ctx.fill();
+      for (const [set, alpha] of [[groups, shut ? .35 : .7], [close, 1]]) set.forEach((stars, g) => {
+        if (!stars.length) return;
+        ctx.beginPath(); stars.forEach(q => starTurned(...q));
+        ctx.fillStyle = TINTS[g][0]; ctx.globalAlpha = alpha; ctx.fill();
+      });
     }
     ctx.globalAlpha = 1;
     const on = shown.filter(q => q.s <= lit);
@@ -544,30 +555,69 @@
   }
   function drawJump(x, y, now) { const k = Math.sin(now / 250) * 3; text('↑', x, y - k, ACCENT, 'center', '14px "JetBrains Mono", monospace'); }
   function drawGap(x, y, now) { const k = Math.sin(now / 250) * 3; text('↓', x, y + 4 + k, ACCENT, 'center', '14px "JetBrains Mono", monospace'); }
+  // El molinete de Airflow: cuatro aspas que giran según lo que esté pasando.
+  function pinwheel(x, y, r, turn, a) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(turn);
+    for (let k = 0; k < 4; k++) {
+      const blade = ctx.createLinearGradient(0, 0, r * .5, -r); blade.addColorStop(0, 'rgba(94,234,212,.15)'); blade.addColorStop(1, TINTS[k % 3][0]);
+      ctx.globalAlpha = a; ctx.fillStyle = blade; ctx.beginPath(); ctx.moveTo(0, 0); ctx.bezierCurveTo(-r * .1, -r * .5, r * .1, -r, r * .62, -r * .8); ctx.bezierCurveTo(r * .5, -r * .45, r * .3, -r * .15, 0, 0); ctx.fill();
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.globalAlpha = 1; ctx.fillStyle = '#e2e8f0'; ctx.beginPath(); ctx.arc(0, 0, Math.max(1.4, r * .1), 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
   function drawBucket(b, open, now, run, reads) {
-    ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.beginPath();
-    ctx.moveTo(b.x - 6, b.y); ctx.lineTo(b.x + 6, b.y + b.d); ctx.lineTo(b.x + b.w - 6, b.y + b.d); ctx.lineTo(b.x + b.w + 6, b.y); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(b.x + b.w / 2, b.y, b.w / 2 + 6, 5, 0, 0, Math.PI * 2); ctx.stroke();
-    if (open) { ctx.fillStyle = INK; ctx.fillRect(b.x + 8, b.y + b.d - 2, b.w - 16, 4); }
-    text('S3', b.x + b.w / 2, b.y + b.d / 2 + 6, ACCENT, 'center');
-    // El DAG de Airflow: una tarea por párrafo leído; con las tres hechas, 3 segundos después de entrar corre.
-    const cx = b.x + b.w + 22, cy = b.y + 22, left = b.since ? Math.max(0, (run - (now - b.since)) / 1000) : run / 1000;
-    const all = reads.done >= reads.total;
-    const nodes = [[cx, cy], [cx + 22, cy - 9], [cx + 22, cy + 9], [cx + 44, cy]];
-    ctx.strokeStyle = MUTED; ctx.lineWidth = 1.2; ctx.beginPath();
-    [[0, 1], [0, 2], [1, 3], [2, 3]].forEach(([a, z]) => { ctx.moveTo(nodes[a][0], nodes[a][1]); ctx.lineTo(nodes[z][0], nodes[z][1]); }); ctx.stroke();
-    nodes.forEach(([x, y], k) => { const on = k === 3 ? open : k === 0 ? reads.done >= 1 : k === 1 ? reads.done >= 2 : all; ctx.fillStyle = on ? ACCENT : INK; ctx.strokeStyle = on ? ACCENT : MUTED; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
-    const count = `${reads.done}/${reads.total}`, say = !all ? 'read the work first' : open ? 'DAG running' : b.since ? 'run starts in' : 'drop the file in S3', tone = open ? ACCENT : MUTED;
-    // En el celu no entra en una línea: va en dos.
-    if (W < 760) { text(all ? 'Airflow' : `Airflow · ${count}`, cx + 54, cy - 4, tone); text(say, cx + 54, cy + 12, tone); }
-    else text(`Airflow: ${say}${all ? '' : ` · ${count}`}`, cx + 54, cy + 4, tone);
-    // La cuenta, grande, arriba del bucket.
-    if (all && b.since && !open) text(String(Math.ceil(left)), b.x - 26, b.y + b.d / 2 + 10, ACCENT, 'center', '600 28px "JetBrains Mono", monospace');
+    const t = still ? 0 : now / 1000, mid = b.x + b.w / 2, R = b.w / 2 + 6, base = b.y + b.d, wide = u => R - 12 * u, all = reads.done >= reads.total;
+    // Un balde de vidrio: el fondo de la boca, el cuerpo, lo que tiene adentro y recién después el borde de adelante.
+    ctx.lineCap = 'round'; ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(204,251,241,.35)'; ctx.beginPath(); ctx.ellipse(mid, b.y, R, 7, 0, Math.PI, Math.PI * 2); ctx.stroke();
+    const body = () => { ctx.beginPath(); ctx.ellipse(mid, b.y, R, 7, 0, Math.PI, 0, true); ctx.lineTo(mid + wide(1), base); ctx.ellipse(mid, base, wide(1), 5, 0, 0, Math.PI); ctx.closePath(); };
+    const glass = ctx.createLinearGradient(b.x - 6, 0, b.x + b.w + 6, 0);
+    glass.addColorStop(0, 'rgba(94,234,212,.28)'); glass.addColorStop(.22, 'rgba(94,234,212,.06)'); glass.addColorStop(.7, 'rgba(129,140,248,.08)'); glass.addColorStop(1, 'rgba(165,180,252,.26)');
+    body(); ctx.fillStyle = 'rgba(10,14,30,.7)'; ctx.fill(); ctx.fillStyle = glass; ctx.fill();
+    // Se llena de estrellas con cada tarea leída.
+    const full = reads.done / (reads.total || 1), level = .82 * full, sy = base - b.d * level;
+    if (full > 0) {
+      const glow = ctx.createLinearGradient(0, sy, 0, base + 5), hw = wide(1 - level) - 1;
+      glow.addColorStop(0, 'rgba(94,234,212,.34)'); glow.addColorStop(1, 'rgba(94,234,212,.08)');
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.ellipse(mid, sy, hw, 5, 0, Math.PI, 0, true); ctx.lineTo(mid + wide(1), base); ctx.ellipse(mid, base, wide(1), 5, 0, 0, Math.PI); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(153,246,228,.3)'; ctx.beginPath(); ctx.ellipse(mid, sy, hw, 5, 0, 0, Math.PI * 2); ctx.fill();
+      for (let g = 0; g < 3; g++) {
+        ctx.beginPath();
+        for (let i = g; i < 30 * full; i += 3) {
+          const u = dice(i * 2.7 + 1), y = sy + 4 + (base - sy - 4) * u, w = wide((y - b.y) / b.d) - 6;
+          starTurned(mid + Math.sin(t * (.4 + dice(i) * .5) + i * 2.4) * w, y + Math.sin(t * 1.3 + i) * 2, 1.4 + dice(i + 9) * 1.8, t + i);
+        }
+        ctx.fillStyle = TINTS[g][0]; ctx.globalAlpha = .85; ctx.fill(); ctx.globalAlpha = 1;
+      }
+    }
+    // Las paredes se afinan hacia abajo y la base se abre cuando Airflow corre.
+    const side = ctx.createLinearGradient(0, b.y, 0, base); side.addColorStop(0, '#99f6e4'); side.addColorStop(1, 'rgba(94,234,212,.35)');
+    ctx.strokeStyle = side; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(mid - R, b.y); ctx.lineTo(mid - wide(1), base); ctx.moveTo(mid + R, b.y); ctx.lineTo(mid + wide(1), base); ctx.stroke();
+    if (!open) { ctx.strokeStyle = 'rgba(94,234,212,.6)'; ctx.beginPath(); ctx.ellipse(mid, base, wide(1), 5, 0, 0, Math.PI); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(94,234,212,.2)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.ellipse(mid, b.y, R, 7, 0, 0, Math.PI); ctx.stroke();
+    ctx.strokeStyle = '#ccfbf1'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.ellipse(mid, b.y, R, 7, 0, 0, Math.PI); ctx.stroke();
+    text('S3', mid, b.y + b.d / 2 + 9, '#f1f5f9', 'center', '600 16px "JetBrains Mono", monospace');
+    // Airflow: el molinete se acelera con cada tarea leída, y el anillo junta un tramo por tarea. Con todas hechas y el
+    // archivo adentro, el anillo pasa a ser la cuenta regresiva.
+    const cx = b.x + b.w + 48, cy = b.y + 24, waited = b.since ? Math.min(1, (now - b.since) / run) : 0, n = reads.total || 1;
+    const speed = open ? 9 : all && b.since ? 3 + waited * 6 : .5 + full * 1.5;
+    b.turn = (b.turn || 0) + (still ? 0 : Math.min(.05, (now - (b.at || now)) / 1000) * speed); b.at = now;
+    ctx.fillStyle = 'rgba(94,234,212,.06)'; ctx.beginPath(); ctx.arc(cx, cy, 27, 0, Math.PI * 2); ctx.fill();
+    pinwheel(cx, cy, 20, b.turn, all ? 1 : .85);
+    ctx.lineWidth = 2.5;
+    for (let k = 0; k < n; k++) {
+      const from = -Math.PI / 2 + k / n * Math.PI * 2 + .09, to = from + Math.PI * 2 / n - .18;
+      ctx.strokeStyle = k < reads.done ? (all && b.since && !open && (k + .5) / n > waited ? 'rgba(94,234,212,.3)' : ACCENT) : 'rgba(148,163,184,.3)';
+      ctx.beginPath(); ctx.arc(cx, cy, 27, from, to); ctx.stroke();
+    }
+    const say = !all ? 'read the work first' : open ? 'DAG running' : b.since ? `run starts in ${Math.ceil(run * (1 - waited) / 1000)}` : 'drop the file in S3';
+    text(all ? 'Airflow' : `Airflow ${reads.done}/${reads.total}`, cx + 38, cy - 3, '#f1f5f9', 'left', '600 15px "JetBrains Mono", monospace');
+    text(say, cx + 38, cy + 15, all ? ACCENT : '#cbd5e1', 'left');
   }
   function drawPipe(p, now) {
     // Se enciende con el archivo que va cargando, y queda encendido cuando ya llegó.
     drawStream(p.run, P.ride ? Math.min(P.ride.d, p.run.len) : !P.rail && P.y > p.mouth[1] + 20 ? p.run.len : 0, now);
-    text('Airflow · load', p.label[0], p.label[1], ACCENT);
+    pinwheel(p.label[0] + 8, p.label[1] - 5, 10, still ? 0 : now / 1000 * (P.ride ? 8 : 1), 1);
+    text('Airflow · load', p.label[0] + 24, p.label[1], '#f1f5f9', 'left', '600 13px "JetBrains Mono", monospace');
   }
   // Un copo de verdad: seis brazos con sus ramitas.
   function crystal(x, y, r, spin, a) {
@@ -632,8 +682,8 @@
     }
     // El warehouse prendido: el copo crece con el tamaño y gira más rápido.
     if (k === 0) { p.turn = (p.turn || 0) + (still ? 0 : .004 + e * .03); crystal(p.spin, p.y - 26, 8 + e * 8, p.turn, .35 + e * .65); }
-    text(`${p.built ? '✓ ' : ''}${p.label ? p.label() : p.name}`, p.x + 12, p.y + 22, p.built ? ACCENT : MUTED);
-    const gx = x + 8, gw = w - 16, gy = p.y + 29, gh = 15, at = i => {
+    text(`${p.built ? '✓ ' : ''}${p.label ? p.label() : p.name}`, p.x + 12, p.y + 23, p.built ? ACCENT : '#dbe4f0', 'left', '500 12px "JetBrains Mono", monospace');
+    const gx = x + 8, gw = w - 16, gy = p.y + 32, gh = 13, at = i => {
       const to = grainAt[k](i, t, e); if (k < 2) return [gx + to[0] * gw, gy + to[1] * gh];
       const from = grainAt[k - 1](i, t, 1); return [gx + (from[0] + (to[0] - from[0]) * e) * gw, gy + (from[1] + (to[1] - from[1]) * e) * gh];
     };
@@ -764,7 +814,7 @@
       // Lo que queda lejos del muñequito se apaga, para que el texto de la página se lea tranquilo.
       for (const p of level.plats) {
         if (!seen(p.y)) continue;
-        ctx.globalAlpha = fade = p.floor ? 1 : Math.max(p.kind === 'model' ? .75 : .22, Math.min(1, 1 - (Math.abs(p.y - P.y) - 160) / 260));
+        ctx.globalAlpha = fade = p.floor ? 1 : Math.max(p.kind === 'model' ? 1 : .22, Math.min(1, 1 - (Math.abs(p.y - P.y) - 160) / 260));
         drawPlat(p, now);
       }
       ctx.globalAlpha = fade = 1;
