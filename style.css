@@ -1088,7 +1088,13 @@ main > section#more { padding-bottom: 111px; }
 /* La tarjeta sola de IBM ocupa el ancho, pero su dibujo no crece sin límite */
 @media (min-width: 1000px) { .flagship.solo .visual { width: 100%; max-width: 620px; margin-inline: auto; } .flagship.solo .visual svg { width: 100%; height: auto; } }
 /* Jugando en compu, el tubo de Airflow baja por la izquierda de las notas: las tarjetas le dejan el lugar */
-@media (min-width: 761px) { body.playing #notes .note-grid { margin-left: 130px; } }
+@media (min-width: 761px) { body.playing #notes > * { margin-left: 144px !important; } }
+/* Y en el celu, donde el tubo baja por el costado, le queda aire para doblar antes del título. */
+@media (max-width: 760px) { body.playing #notes { padding-top: 116px; } }
+/* Jugando, el hueco de arriba de las tarjetas y el de entre filas miden lo mismo: el camino del DAG va justo al medio. */
+.playing .flagship, .playing .projects.four { row-gap: 48px; }
+.playing .flagship { padding-top: 12px; }
+.playing .projects.four { padding-top: 30px; }
 
 /* Productos: arriba a la derecha, el repo de presentación y la app, por encima del enlace que cubre la tarjeta */
 .card .out { display: inline-flex; align-items: center; gap: 4px; }

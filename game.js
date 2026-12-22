@@ -157,21 +157,22 @@
     const nodes = [];
     const node = (x, y, extra = {}) => { const n = { x, y, links: [], ...extra }; nodes.push(n); return n; };
     const link = (a, b) => { a.links.push(b); b.links.push(a); };
-    const mx = Math.max(S / 2 + 4, colL - 26);
+    // El camino va siempre por el medio del lugar libre: a los costados, AIR de la tarjeta (o la mitad del margen si no
+    // entra); entre filas, a mitad de camino entre lo de arriba y lo de abajo.
+    const AIR = 24, cardL = box($('#experience .card')).x, mx = cardL - Math.min(AIR, cardL / 2);
     // El bus de la primera fila de cada sección es su parada: ahí se frena y la cámara muestra el título con esa fila.
     const dag = (els, from, need) => {
       const section = els[0].closest('section'), tasks = [], byRow = new Map(), n0 = nodes.length;
       // El costado derecho del camino: justo afuera de las tarjetas, sin salirse de la pantalla.
-      const rx = Math.min(W - S / 2 - 4, Math.max(...els.map(el => box(el).r)) + 26);
+      const cardR = Math.max(...els.map(el => box(el).r)), rx = cardR + Math.min(AIR, (W - cardR) / 2);
       let first = null;
       els.forEach(el => { const c = box(el), key = Math.round(c.y); byRow.set(key, [...(byRow.get(key) || []), { el, c }]); });
       let bus = from;
       // Lo que la cámara muestra centrado mientras se anda por cada fila: la primera va con el título de la sección.
-      let frame = null;
+      let frame = null, over = box(els[0].parentElement.previousElementSibling).b;
       [...byRow.values()].forEach((row, r) => {
-        // En escritorio el riel va bien separado del vidrio de las tarjetas (si no, parece su borde); en el celu, donde
-        // corre por el costado, queda pegado como antes.
-        const gy = row[0].c.y - (W < 760 ? 16 : 27);
+        const gy = (over + row[0].c.y) / 2;
+        over = Math.max(...row.map(q => q.c.b));
         frame = [r ? gy - 20 : box(section.firstElementChild).y, Math.max(...row.map(q => q.c.b))];
         // En el celu va una tarjeta por fila: la tarea queda sobre el bus y ↓ pasa de una tarjeta a la siguiente.
         if (W < 760 && row.length === 1) {
@@ -195,8 +196,8 @@
       });
       const bottom = Math.max(...els.map(el => box(el).b));
       // Si la última fila terminó a la derecha, el camino vuelve por debajo de las tarjetas hasta la compuerta.
-      if (bus && bus.x !== mx) { const back = node(bus.x, bottom + 26, { frame }); link(bus, back); bus = back; }
-      const gate = node(mx, bottom + 26, { gate: tasks, frame });
+      if (bus && bus.x !== mx) { const back = node(bus.x, bottom + AIR, { frame }); link(bus, back); bus = back; }
+      const gate = node(mx, bottom + AIR, { gate: tasks, frame });
       link(bus, gate);
       // Todo lo armado acá es el DAG de tarjetas: se recorre más rápido que el resto.
       nodes.slice(n0).forEach(n => { n.dag = true; });
@@ -280,9 +281,10 @@
     const wx = colL + 14, wy = beside ? ctBtn.b - 60 : ctTitle.y - 100 - 150, top = wy - 240;
     const sfW = Math.min(240, W - wx - 16), boxL = wx - 14, boxR = boxL + sfW, boxB = wy + 28;
     const hatch = beside ? { x: boxR - 74, w: 58 } : { x: boxL + 22, w: 58 }, hx = hatch.x + hatch.w / 2;
-    const path = [[bx + bw / 2, fy + 56], [bx + bw / 2, top], [hx, top], [hx, top + 30]];
-    // Con la salida a la izquierda (celu), el cartel va junto a la bajada del tubo para no pisar el de Snowflake.
-    const pipe = { path, mouth: [bx + bw / 2, fy + 56], label: beside ? null : [bx + bw / 2 + 10, (fy + 56 + top - 30) / 2 + 4] };
+    // El tubo dobla por encima de la caja y entra por arriba. En el celu, al salir del bucket se corre al mismo carril
+    // del DAG, así no pasa por encima de las notas.
+    const cx = bx + bw / 2, hy = top - 62, lane = W < 760 ? [[cx, fy + 84], [mx, fy + 84], [mx, hy]] : [[cx, hy]];
+    const pipe = { run: pathRun([[cx, fy + 56], ...lane, [hx, hy], [hx, top + 30]]), mouth: [cx, fy + 56], label: [hx + 18, hy + 4] };
     things.push({ draw: now => drawPipe(pipe, now) });
 
     // Snowflake es una caja cerrada y baja sola, en orden: primero se prende el warehouse (sin cómputo no corre
@@ -291,7 +293,7 @@
     walls.push({ x: boxL, y1: top - 18, y2: boxB }, { x: boxR, y1: top - 18, y2: boxB });
     const LAYERS = [['warehouse', 1.5], ['stage · stg_orders', 0.7], ['integration · fct_orders', 0.7], ['consumption · rpt_orders', 0.7]];
     LAYERS.forEach(([name, need], k) => {
-      const m = ledge(boxL + 2, top + 50 + k * 50, boxR - boxL - 4, { kind: 'model', name, need, t: 0, built: false });
+      const m = ledge(boxL + 2, top + 50 + k * 50, boxR - boxL - 4, { kind: 'model', name, need, t: 0, built: false, layer: k, spin: beside ? boxL + 34 : boxR - 34 });
       if (k === 0) m.label = () => m.built ? 'warehouse M · running' : `warehouse ${['XS', 'S', 'M'][Math.min(2, Math.floor(m.t / m.need * 3))]}`;
       m.stand = (dt, now) => {
         if (m.built) return;
@@ -300,7 +302,7 @@
         // dbt ayuda a moverse más rápido, literal: sus capas salen enseguida y de acá en más camina más rápido.
         if (k === 1) P.fast = true;
         if (now >= lockUntil) m.t += dt;
-        if (m.t >= m.need) { m.built = true; m.solid = false; }
+        if (m.t >= m.need) { m.built = true; m.builtAt = now; m.solid = false; }
       };
     });
     // El fondo de la caja es techo para el que viene de abajo: Monte Carlo deja salir, nunca entrar.
@@ -309,16 +311,17 @@
     ledge(hatch.x + hatch.w, boxB, boxR - hatch.x - hatch.w, { floor: true });
     const mc = { checked: false };
     things.push({ draw: now => {
-      // La caja: el borde de abajo se corta en la salida, para que se vea que ahí se pasa.
-      ctx.strokeStyle = 'rgba(94,234,212,.55)'; ctx.lineWidth = 1.5; ctx.beginPath();
-      ctx.moveTo(hatch.x, boxB); ctx.lineTo(boxL + 18, boxB); ctx.arcTo(boxL, boxB, boxL, boxB - 18, 18); ctx.lineTo(boxL, top - 18 + 18);
-      ctx.arcTo(boxL, top - 18, boxL + 18, top - 18, 18); ctx.lineTo(boxR - 18, top - 18); ctx.arcTo(boxR, top - 18, boxR, top, 18);
-      ctx.lineTo(boxR, boxB - 18); ctx.arcTo(boxR, boxB, boxR - 18, boxB, 18); ctx.lineTo(hatch.x + hatch.w, boxB); ctx.stroke();
-      snowflake(wx + 2, top - 26, 5, ACCENT); text('Snowflake', wx + 12, top - 22, ACCENT);
-      // Monte Carlo en la salida: un marco con una línea que escanea.
-      const k = (Math.sin(now / 300) + 1) / 2, cx = hatch.x + hatch.w / 2;
-      ctx.strokeStyle = ACCENT; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(hatch.x + 4, boxB - 6, hatch.w - 8, 34, 6); ctx.stroke();
-      ctx.globalAlpha = 0.5 + k * 0.5; ctx.beginPath(); ctx.moveTo(hatch.x + 8, boxB - 2 + k * 26); ctx.lineTo(hatch.x + hatch.w - 8, boxB - 2 + k * 26); ctx.stroke(); ctx.globalAlpha = 1;
+      drawIce(boxL, top - 18, boxR, boxB, hatch, now);
+      const lx = beside ? wx + 2 : hx + 26;
+      crystal(lx, top - 32, 7, now / 4000, 1); text('Snowflake', lx + 14, top - 28, ACCENT);
+      // Monte Carlo en la salida: cuatro esquinas y un haz que revisa todo lo que pasa.
+      const cx = hatch.x + hatch.w / 2, x1 = hatch.x + 4, x2 = hatch.x + hatch.w - 4, y1 = boxB - 6, y2 = boxB + 28, u = still ? .5 : (now / 1500) % 1, by = y1 + 3 + (y2 - y1 - 6) * u;
+      ctx.strokeStyle = ACCENT; ctx.lineWidth = 1.6; ctx.lineCap = 'round'; ctx.beginPath();
+      for (const [x, y, dx, dy] of [[x1, y1, 1, 1], [x2, y1, -1, 1], [x1, y2, 1, -1], [x2, y2, -1, -1]]) { ctx.moveTo(x, y + dy * 9); ctx.arcTo(x, y, x + dx * 9, y, 5); ctx.lineTo(x + dx * 9, y); }
+      ctx.stroke();
+      const beam = ctx.createLinearGradient(0, by - 16, 0, by);
+      beam.addColorStop(0, 'rgba(94,234,212,0)'); beam.addColorStop(1, 'rgba(94,234,212,.45)');
+      ctx.globalAlpha = Math.sin(Math.PI * u); ctx.fillStyle = beam; ctx.fillRect(x1 + 3, Math.max(y1 + 2, by - 16), x2 - x1 - 6, by - Math.max(y1 + 2, by - 16)); ctx.globalAlpha = 1;
       text('Monte Carlo', cx, boxB + 44, ACCENT, 'center');
     } });
     level_mc = { x: hatch.x, w: hatch.w, y: boxB, state: mc };
@@ -356,7 +359,7 @@
   // ---------- dibujo ----------
   function text(t, x, y, color = MUTED, align = 'left', font = MONO) {
     ctx.font = font; ctx.textAlign = align;
-    ctx.lineWidth = 4; ctx.strokeStyle = INK; ctx.strokeText(t, x, y);
+    ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = INK; ctx.strokeText(t, x, y);
     ctx.fillStyle = color; ctx.fillText(t, x, y);
   }
   function dashedBox(x, y, w, h, r) { ctx.setLineDash([3, 7]); ctx.strokeStyle = 'rgba(94,234,212,.3)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.stroke(); ctx.setLineDash([]); }
@@ -393,69 +396,82 @@
         if (nodes.indexOf(m) < i) return;
         const path = [n, m];
         while (isBend(path[path.length - 1])) { const c = path[path.length - 1]; path.push(c.links.find(q => q !== path[path.length - 2])); }
-        const pts = [], marks = [{ i, s: 0 }];
-        let len = 0;
-        const add = (x, y, dx, dy) => { const q = pts[pts.length - 1], l = Math.hypot(dx, dy) || 1; if (q) len += Math.hypot(x - q.x, y - q.y); pts.push({ x, y, nx: -dy / l, ny: dx / l, s: len }); };
-        for (let k = 1; k < path.length; k++) {
-          const a = path[k - 1], b = path[k], [ux, uy, l] = unit(a, b), from = k > 1 ? radius(a) : 0, to = l - (k < path.length - 1 ? radius(b) : 0);
-          for (let d = from, count = Math.max(1, Math.round((to - from) / 7)), c = 0; c <= count; c++, d = from + (to - from) * c / count) add(a.x + ux * d, a.y + uy * d, ux, uy);
-          if (k < path.length - 1) for (let c = 1; c < 8; c++) { add(...curve(b, a, path[k + 1], c / 8)); if (c === 4) marks.push({ i: nodes.indexOf(b), s: len }); }
-        }
-        marks.push({ i: nodes.indexOf(path[path.length - 1]), s: len });
-        runs.push({ pts, len, marks, end: path[path.length - 1], start: n });
+        runs.push(sampleRun(path, q => nodes.indexOf(q)));
       });
     });
     return runs;
   }
+  // Un camino de nodos, con sus codos en curva, en puntos parejos.
+  function sampleRun(path, indexOf) {
+    const pts = [], marks = [{ i: indexOf(path[0]), s: 0 }];
+    let len = 0;
+    const add = (x, y, dx, dy) => { const q = pts[pts.length - 1], l = Math.hypot(dx, dy) || 1; if (q) len += Math.hypot(x - q.x, y - q.y); pts.push({ x, y, nx: -dy / l, ny: dx / l, s: len }); };
+    for (let k = 1; k < path.length; k++) {
+      const a = path[k - 1], b = path[k], [ux, uy, l] = unit(a, b), from = k > 1 ? radius(a) : 0, to = l - (k < path.length - 1 ? radius(b) : 0);
+      for (let d = from, count = Math.max(1, Math.round((to - from) / 7)), c = 0; c <= count; c++, d = from + (to - from) * c / count) add(a.x + ux * d, a.y + uy * d, ux, uy);
+      if (k < path.length - 1) for (let c = 1; c < 8; c++) { add(...curve(b, a, path[k + 1], c / 8)); if (c === 4) marks.push({ i: indexOf(b), s: len }); }
+    }
+    marks.push({ i: indexOf(path[path.length - 1]), s: len });
+    return { pts, len, marks, end: path[path.length - 1], start: path[0] };
+  }
+  // Un camino suelto, dado por sus esquinas.
+  const pathRun = corners => {
+    const path = corners.map(([x, y]) => ({ x, y, links: [] }));
+    path.forEach((n, k) => { if (k) { n.links.push(path[k - 1]); path[k - 1].links.push(n); } });
+    return sampleRun(path, n => path.indexOf(n));
+  };
   // Hasta qué nodo se llegó: volver para atrás no apaga lo ya recorrido.
   let reach = 0;
   const star4 = (x, y, r) => { ctx.moveTo(x, y - r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.quadraticCurveTo(x, y, x, y + r); ctx.quadraticCurveTo(x, y, x - r, y); ctx.quadraticCurveTo(x, y, x, y - r); };
   const dice = k => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
   function drawEdges(nodes, now) {
-    const t = still ? 0 : now / 1000, amp = W < 760 ? 2.6 : 4, top = scrollY - 30, bottom = scrollY + H + 30;
     if (P.rail) reach = Math.max(reach, nodes.indexOf(P.rail.at));
     nodes.forEach((n, i) => { if (n.done) reach = Math.max(reach, i); });
     const going = P.rail && P.rail.to ? nodes.indexOf(P.rail.to) : -1, px = P.x + S / 2, py = P.y + S / 2;
     for (const run of dagRuns(nodes)) {
-      const shown = run.pts.filter(q => q.y > top && q.y < bottom);
-      if (!shown.length) continue;
       // Hasta dónde está encendido: la última marca alcanzada o, si va avanzando por acá, hasta donde va el puntito.
       let lit = 0;
       for (const m of run.marks) if (m.i <= reach) lit = m.s;
       const next = run.marks.find(m => m.i > reach);
       if (next && next.i === going && run.marks[0].i <= reach) { let near = 1e9; for (const q of run.pts) { const d = Math.hypot(q.x - px, q.y - py); if (d < near) { near = d; run.head = q.s; } } lit = Math.max(lit, run.head); }
       const shut = (run.start.gate && !gateOpen(run.start)) || (run.end.gate && !gateOpen(run.end));
-      // El polvo: tres grupos que titilan a destiempo, cada uno en un solo trazo.
-      if (lit < run.len) for (let g = 0; g < 3; g++) {
-        ctx.beginPath();
-        run.pts.forEach((q, k) => {
-          if (k % 3 !== g || q.s < lit + 6 || q.y < top || q.y > bottom) return;
-          const a = dice(k + run.len), b = dice(k * 1.7 + 3), off = (a - .5) * amp * 1.5;
-          star4(q.x + q.nx * off, q.y + q.ny * off, b > .86 ? 3.4 : 1 + b * 1.3);
-        });
-        ctx.fillStyle = TINTS[g][0]; ctx.globalAlpha = (shut ? .3 : .55) * (.75 + .25 * Math.sin(t * 1.6 + g * 2.1)); ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      if (lit <= 0) continue;
-      const on = shown.filter(q => q.s <= lit);
-      if (on.length < 2) continue;
-      // Un resplandor ancho y muy tenue debajo: hace de brillo sin el costo de un desenfoque.
-      ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(94,234,212,.07)'; ctx.lineWidth = amp * 2.6;
-      ctx.beginPath(); on.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke();
-      for (let g = 2; g >= 0; g--) {
-        ctx.beginPath();
-        on.forEach((q, k) => {
-          const pinch = Math.min(1, Math.min(q.s, lit - q.s) / 46), off = amp * pinch * (2 - pinch) * Math.sin(q.s / (30 + g * 5) + g * 2.1 - t * (1.5 + g * .25));
-          const x = q.x + q.nx * off, y = q.y + q.ny * off; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-        });
-        ctx.strokeStyle = TINTS[g][0]; ctx.globalAlpha = [.85, .4, .6][g]; ctx.lineWidth = g ? 1 : 1.4; ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-      // Los datos que corren por adentro.
-      if (!still) for (let k = 0, gap = 150, d = (t * 70) % gap; d < lit; d += gap, k++) {
-        const q = run.pts.find(r => r.s >= d);
-        if (q && q.y > top && q.y < bottom) sparkle(q.x, q.y, 3.6, Math.min(1, Math.min(d, lit - d) / 24), t + k, k % 3);
-      }
+      drawStream(run, lit, now, shut);
+    }
+  }
+  // Encendido hasta lit; de ahí en adelante, polvo.
+  function drawStream(run, lit, now, shut) {
+    const t = still ? 0 : now / 1000, amp = W < 760 ? 2.6 : 4, top = scrollY - 30, bottom = scrollY + H + 30;
+    const shown = run.pts.filter(q => q.y > top && q.y < bottom);
+    if (!shown.length) return;
+    // El polvo: tres grupos que titilan a destiempo, cada uno en un solo trazo.
+    if (lit < run.len) for (let g = 0; g < 3; g++) {
+      ctx.beginPath();
+      run.pts.forEach((q, k) => {
+        if (k % 3 !== g || q.s < lit + 6 || q.y < top || q.y > bottom) return;
+        const a = dice(k + run.len), b = dice(k * 1.7 + 3), off = (a - .5) * amp * 1.5;
+        star4(q.x + q.nx * off, q.y + q.ny * off, b > .86 ? 3.4 : 1 + b * 1.3);
+      });
+      ctx.fillStyle = TINTS[g][0]; ctx.globalAlpha = (shut ? .3 : .55) * (.75 + .25 * Math.sin(t * 1.6 + g * 2.1)); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    const on = shown.filter(q => q.s <= lit);
+    if (lit <= 0 || on.length < 2) return;
+    // Un resplandor ancho y muy tenue debajo: hace de brillo sin el costo de un desenfoque.
+    ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(94,234,212,.07)'; ctx.lineWidth = amp * 2.6;
+    ctx.beginPath(); on.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke();
+    for (let g = 2; g >= 0; g--) {
+      ctx.beginPath();
+      on.forEach((q, k) => {
+        const pinch = Math.min(1, Math.min(q.s, lit - q.s) / 46), off = amp * pinch * (2 - pinch) * Math.sin(q.s / (30 + g * 5) + g * 2.1 - t * (1.5 + g * .25));
+        const x = q.x + q.nx * off, y = q.y + q.ny * off; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.strokeStyle = TINTS[g][0]; ctx.globalAlpha = [.85, .4, .6][g]; ctx.lineWidth = g ? 1 : 1.4; ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // Los datos que corren por adentro.
+    if (!still) for (let k = 0, gap = 150, d = (t * 70) % gap; d < lit; d += gap, k++) {
+      const q = run.pts.find(r => r.s >= d);
+      if (q && q.y > top && q.y < bottom) sparkle(q.x, q.y, 3.6, Math.min(1, Math.min(d, lit - d) / 24), t + k, k % 3);
     }
   }
   // Las tareas muestran su estado como en Airflow y las compuertas, cuántas de arriba ya corrieron.
@@ -541,21 +557,92 @@
     ctx.strokeStyle = MUTED; ctx.lineWidth = 1.2; ctx.beginPath();
     [[0, 1], [0, 2], [1, 3], [2, 3]].forEach(([a, z]) => { ctx.moveTo(nodes[a][0], nodes[a][1]); ctx.lineTo(nodes[z][0], nodes[z][1]); }); ctx.stroke();
     nodes.forEach(([x, y], k) => { const on = k === 3 ? open : k === 0 ? reads.done >= 1 : k === 1 ? reads.done >= 2 : all; ctx.fillStyle = on ? ACCENT : INK; ctx.strokeStyle = on ? ACCENT : MUTED; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
-    text(!all ? `Airflow: read the work first · ${reads.done}/${reads.total}` : open ? 'Airflow: DAG running' : b.since ? 'Airflow: run starts in' : 'Airflow: drop the file in S3', cx + 54, cy + 4, open ? ACCENT : MUTED);
+    const count = `${reads.done}/${reads.total}`, say = !all ? 'read the work first' : open ? 'DAG running' : b.since ? 'run starts in' : 'drop the file in S3', tone = open ? ACCENT : MUTED;
+    // En el celu no entra en una línea: va en dos.
+    if (W < 760) { text(all ? 'Airflow' : `Airflow · ${count}`, cx + 54, cy - 4, tone); text(say, cx + 54, cy + 12, tone); }
+    else text(`Airflow: ${say}${all ? '' : ` · ${count}`}`, cx + 54, cy + 4, tone);
     // La cuenta, grande, arriba del bucket.
     if (all && b.since && !open) text(String(Math.ceil(left)), b.x - 26, b.y + b.d / 2 + 10, ACCENT, 'center', '600 28px "JetBrains Mono", monospace');
   }
   function drawPipe(p, now) {
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    ctx.beginPath(); p.path.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    // Igual que las líneas del DAG: un trazo fino, sin halo ni rayas.
-    ctx.strokeStyle = 'rgba(94,234,212,.35)'; ctx.lineWidth = 1; ctx.stroke();
-    const [x2, y2] = p.path[2], [lx, ly] = p.label || [x2 + 16, y2 - 14];
-    text('Airflow · load', lx, ly, ACCENT);
+    // Se enciende con el archivo que va cargando, y queda encendido cuando ya llegó.
+    drawStream(p.run, P.ride ? Math.min(P.ride.d, p.run.len) : !P.rail && P.y > p.mouth[1] + 20 ? p.run.len : 0, now);
+    text('Airflow · load', p.label[0], p.label[1], ACCENT);
   }
-  function snowflake(x, y, r, color) {
-    ctx.strokeStyle = color; ctx.lineWidth = 1.5;
-    for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3; ctx.beginPath(); ctx.moveTo(x - Math.cos(a) * r, y - Math.sin(a) * r); ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); ctx.stroke(); }
+  // Un copo de verdad: seis brazos con sus ramitas.
+  function crystal(x, y, r, spin, a) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(spin); ctx.globalAlpha *= a; ctx.strokeStyle = ACCENT; ctx.lineWidth = Math.max(1, r / 9); ctx.lineCap = 'round'; ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const c = Math.cos(k * Math.PI / 3), n = Math.sin(k * Math.PI / 3), at = (u, v) => [(c * u - n * v) * r, (n * u + c * v) * r];
+      ctx.moveTo(0, 0); ctx.lineTo(...at(1, 0));
+      for (const [u, l] of [[.42, .24], [.7, .2]]) { ctx.moveTo(...at(u + l, l)); ctx.lineTo(...at(u, 0)); ctx.lineTo(...at(u + l, -l)); }
+    }
+    ctx.stroke(); ctx.restore();
+  }
+  // Snowflake por fuera: un bloque de hielo, con el borde que se pierde hacia el medio y escarcha en las esquinas.
+  let frost = null;
+  function drawIce(l, t, r, b, hatch, now) {
+    const body = ctx.createLinearGradient(l, t, r, b);
+    body.addColorStop(0, 'rgba(94,234,212,.13)'); body.addColorStop(.45, 'rgba(129,140,248,.07)'); body.addColorStop(1, 'rgba(94,234,212,.09)');
+    ctx.fillStyle = body; ctx.beginPath(); ctx.roundRect(l, t, r - l, b - t, 22); ctx.fill();
+    const rim = ctx.createLinearGradient(0, t, 0, b);
+    rim.addColorStop(0, 'rgba(204,251,241,.6)'); rim.addColorStop(.3, 'rgba(94,234,212,.12)'); rim.addColorStop(.7, 'rgba(94,234,212,.12)'); rim.addColorStop(1, 'rgba(94,234,212,.45)');
+    // El borde de abajo se corta en la salida, para que se vea que ahí se pasa.
+    ctx.strokeStyle = rim; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(hatch.x, b); ctx.arcTo(l, b, l, b - 22, 22); ctx.arcTo(l, t, l + 22, t, 22); ctx.arcTo(r, t, r, t + 22, 22); ctx.arcTo(r, b, r - 22, b, 22); ctx.lineTo(hatch.x + hatch.w, b); ctx.stroke();
+    const key = `${l},${t},${r}`;
+    if (!frost || frost.key !== key) {
+      const p = new Path2D(), grow = (x, y, a, len, depth, seed) => {
+        const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len; p.moveTo(x, y); p.lineTo(x2, y2);
+        if (depth) for (const [u, side] of [[.35, 1], [.55, -1], [.75, 1], [.9, -1]]) grow(x + (x2 - x) * u, y + (y2 - y) * u, a + side * Math.PI / 3, len * (.3 + dice(seed + u * 9) * .16), depth - 1, seed * 1.7 + u);
+      };
+      for (const [x, d] of [[l + 6, 0], [r - 6, 1]]) [.16, .52, .95, 1.35].forEach((a, k) => grow(x, t + 6, d ? Math.PI - a : a, [52, 34, 30, 44][k], 2, k + 3 + d * 5));
+      frost = { key, p };
+    }
+    ctx.strokeStyle = `rgba(204,251,241,${.17 + (still ? 0 : .04 * Math.sin(now / 1400))})`; ctx.lineWidth = .8; ctx.stroke(frost.p);
+  }
+  // Los mismos granos en las tres capas: en stage caen desordenados, en integration se acomodan en un modelo estrella
+  // y en consumption ya son las barras de un reporte. El warehouse es el pulso que los mueve.
+  const GRAINS = 40, BARS = [2, 3, 3, 4, 3, 5, 4, 5, 5, 6], HUBS = [[.5, .5], [.12, .2], [.3, .85], [.7, .15], [.88, .8]];
+  const BAR_AT = BARS.flatMap((n, k) => Array.from({ length: n }, (_, j) => [(k + .5) / BARS.length, 1 - j * .2]));
+  const grainAt = [
+    (i, t, on) => [(i + .5) / GRAINS, .5 + Math.sin(i * .5 - t * 5) * .45 * on],
+    (i, t) => [.02 + .96 * dice(i + 1), dice(i * 3.1 + 7) + .08 * Math.sin(t * 1.4 + i)],
+    (i, t) => { const h = i < 16 ? 0 : 1 + i % 4, a = i * 2.4 + t * (h ? .9 : -.6), R = h ? .16 : .34 + .12 * (i % 2); return [HUBS[h][0] + Math.cos(a) * R * .085, HUBS[h][1] + Math.sin(a) * R]; },
+    i => BAR_AT[i],
+  ];
+  function drawLayer(p, now) {
+    const t = still ? 0 : now / 1000, u = p.built ? 1 : Math.min(1, p.t / p.need), e = u * u * (3 - 2 * u), x = p.x + 6, w = p.w - 12, k = p.layer;
+    if (!p.built) {
+      // La capa es una lámina de hielo que se carga de luz.
+      const ice = ctx.createLinearGradient(0, p.y, 0, p.y + 8);
+      ice.addColorStop(0, 'rgba(226,232,240,.5)'); ice.addColorStop(.25, 'rgba(165,180,252,.2)'); ice.addColorStop(1, 'rgba(94,234,212,.06)');
+      ctx.fillStyle = ice; ctx.beginPath(); ctx.roundRect(x, p.y, w, 8, 4); ctx.fill();
+      if (u) {
+        const glow = ctx.createLinearGradient(x, 0, x + w * u, 0);
+        glow.addColorStop(0, 'rgba(94,234,212,.25)'); glow.addColorStop(1, 'rgba(94,234,212,.95)');
+        ctx.fillStyle = glow; ctx.beginPath(); ctx.roundRect(x, p.y, w * u, 8, 4); ctx.fill();
+        sparkle(x + w * u, p.y + 4, 7, 1, t * 3, 1);
+      }
+    } else if (p.builtAt && now - p.builtAt < 800) {
+      // Lista: la lámina se quiebra y los pedacitos caen.
+      const v = (now - p.builtAt) / 800;
+      ctx.save(); ctx.globalAlpha *= 1 - v; ctx.fillStyle = 'rgba(204,251,241,.9)'; ctx.beginPath();
+      for (let i = 0; i < 26; i++) star4(x + w * (i + .5) / 26 + (dice(i) - .5) * 40 * v, p.y + 4 + v * v * (20 + dice(i + 5) * 36), 4 - 2 * v);
+      ctx.fill(); ctx.restore();
+    }
+    // El warehouse prendido: el copo crece con el tamaño y gira más rápido.
+    if (k === 0) { p.turn = (p.turn || 0) + (still ? 0 : .004 + e * .03); crystal(p.spin, p.y - 26, 8 + e * 8, p.turn, .35 + e * .65); }
+    text(`${p.built ? '✓ ' : ''}${p.label ? p.label() : p.name}`, p.x + 12, p.y + 22, p.built ? ACCENT : MUTED);
+    const gx = x + 8, gw = w - 16, gy = p.y + 29, gh = 15, at = i => {
+      const to = grainAt[k](i, t, e); if (k < 2) return [gx + to[0] * gw, gy + to[1] * gh];
+      const from = grainAt[k - 1](i, t, 1); return [gx + (from[0] + (to[0] - from[0]) * e) * gw, gy + (from[1] + (to[1] - from[1]) * e) * gh];
+    };
+    ctx.save();
+    // Las relaciones del modelo estrella, de cada dimensión al fact.
+    if (k === 2 && e > .5) { ctx.globalAlpha *= (e - .5) * .8; ctx.strokeStyle = ACCENT; ctx.lineWidth = 1; ctx.beginPath(); HUBS.slice(1).forEach(([hx, hy]) => { ctx.moveTo(gx + gw * .5, gy + gh * .5); ctx.lineTo(gx + hx * gw, gy + hy * gh); }); ctx.stroke(); ctx.globalAlpha /= (e - .5) * .8; }
+    ctx.globalAlpha *= .3 + .65 * e;
+    for (let g = 0; g < 3; g++) { ctx.fillStyle = TINTS[g][0]; ctx.beginPath(); for (let i = g; i < GRAINS; i += 3) star4(...at(i), 2.3); ctx.fill(); }
+    ctx.restore();
   }
   // La meta cuenta el final en tres tiempos: el dato entra como la fila nueva de la tabla, las filas se vuelven un
   // reporte (barras que crecen) y del reporte sale el agente, el muñequito con su antenita.
@@ -633,12 +720,7 @@
     if (p.crate) return;
     if (p.hidden) { starLine(p.x, p.y, p.x + p.w, p.y, 0, now); return; }
     if (p.kind === 'model') {
-      if (p.built) { text(`✓ ${p.label ? p.label() : p.name}`, p.x + 12, p.y + 18, ACCENT); return; }
-      ctx.fillStyle = 'rgba(148,163,184,.1)'; ctx.strokeStyle = MUTED; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.roundRect(p.x + 6, p.y, p.w - 12, 6, 3); ctx.fill(); ctx.stroke();
-      if (p.t) { ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.roundRect(p.x + 6, p.y, (p.w - 12) * Math.min(1, p.t / p.need), 6, 3); ctx.fill(); }
-      text(p.label ? p.label() : p.name, p.x + 12, p.y + 20, MUTED);
-      if (p.label && !p.built) snowflake(p.x + p.w - 18, p.y + 16, 5, p.t ? ACCENT : MUTED);
+      drawLayer(p, now);
       return;
     }
     starLine(p.x, p.y, p.x + p.w, p.y, p.floor ? 0 : p.solid ? .9 : .6, now);
@@ -682,7 +764,7 @@
       // Lo que queda lejos del muñequito se apaga, para que el texto de la página se lea tranquilo.
       for (const p of level.plats) {
         if (!seen(p.y)) continue;
-        ctx.globalAlpha = fade = p.floor ? 1 : Math.max(0.22, Math.min(1, 1 - (Math.abs(p.y - P.y) - 160) / 260));
+        ctx.globalAlpha = fade = p.floor ? 1 : Math.max(p.kind === 'model' ? .75 : .22, Math.min(1, 1 - (Math.abs(p.y - P.y) - 160) / 260));
         drawPlat(p, now);
       }
       ctx.globalAlpha = fade = 1;
@@ -774,13 +856,10 @@
 
   // ---------- física ----------
   function rideTo(d) {
-    const path = level.pipe.path;
-    for (let k = 1; k < path.length; k++) {
-      const [ax, ay] = path[k - 1], [bx, by] = path[k], len = Math.hypot(bx - ax, by - ay);
-      if (d <= len) return [ax + (bx - ax) * d / len, ay + (by - ay) * d / len, false];
-      d -= len;
-    }
-    const [x, y] = path[path.length - 1]; return [x, y, true];
+    const { pts, len } = level.pipe.run, k = pts.findIndex(q => q.s >= d);
+    if (k < 1) { const q = pts[k ? pts.length - 1 : 0]; return [q.x, q.y, d >= len]; }
+    const p = pts[k - 1], q = pts[k], u = (d - p.s) / ((q.s - p.s) || 1);
+    return [p.x + (q.x - p.x) * u, p.y + (q.y - p.y) * u, false];
   }
   // La zambullida arranca con la velocidad que traía el muñequito (caminando o en pleno salto).
   const DIVE_MAX = 640;
