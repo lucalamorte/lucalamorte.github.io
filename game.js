@@ -288,10 +288,10 @@
     things.push({ draw: now => drawPipe(pipe, now) });
 
     // Snowflake es una caja cerrada y baja sola, en orden: primero se prende el warehouse (sin cómputo no corre
-    // nada), después dbt construye stage, integration (donde vive el fact) y consumption. Cada capa es un piso que se abre recién cuando quedó
+    // nada), después dbt construye stage, integration (donde se cruzan) y consumption. Cada capa es un piso que se abre recién cuando quedó
     // construida, así que no se saltea ninguna. Al fondo, la salida pasa por Monte Carlo.
     walls.push({ x: boxL, y1: top - 18, y2: boxB }, { x: boxR, y1: top - 18, y2: boxB });
-    const LAYERS = [['warehouse', 1.5], ['stage · stg_orders', 0.7], ['integration · fct_orders', 0.7], ['consumption · rpt_orders', 0.7]];
+    const LAYERS = [['warehouse', 1.5], ['stage · stg_contacts', 0.7], ['integration · int_contacts', 0.7], ['consumption · dim_contact', 0.7]];
     LAYERS.forEach(([name, need], k) => {
       const m = ledge(boxL + 2, top + 50 + k * 50, boxR - boxL - 4, { kind: 'model', name, need, t: 0, built: false, layer: k, spin: beside ? boxL + 34 : boxR - 34 });
       if (k === 0) m.label = () => m.built ? 'warehouse M · running' : `warehouse ${['XS', 'S', 'M'][Math.min(2, Math.floor(m.t / m.need * 3))]}`;
@@ -660,15 +660,15 @@
     }
     ctx.strokeStyle = `rgba(204,251,241,${.17 + (still ? 0 : .04 * Math.sin(now / 1400))})`; ctx.lineWidth = .8; ctx.stroke(frost.p);
   }
-  // Los mismos granos en las tres capas: en stage caen desordenados, en integration se acomodan en un modelo estrella
-  // y en consumption ya son las barras de un reporte. El warehouse es el pulso que los mueve.
-  const GRAINS = 40, BARS = [2, 3, 3, 4, 3, 5, 4, 5, 5, 6], HUBS = [[.5, .5], [.12, .2], [.3, .85], [.7, .15], [.88, .8]];
-  const BAR_AT = BARS.flatMap((n, k) => Array.from({ length: n }, (_, j) => [(k + .5) / BARS.length, 1 - j * .2]));
+  // Los mismos granos en las tres capas: en stage caen desordenados, en integration se cruzan alrededor de una
+  // entidad y en consumption ya son las filas de dim_contact, la tabla de la meta. El warehouse es el pulso que los mueve.
+  const GRAINS = 40, CELLS = [0, .022, .17, .192, .214, .236, .258, .28, .56, .582, .604, .626, .648], HUBS = [[.5, .5], [.12, .2], [.3, .85], [.7, .15], [.88, .8]];
+  // Tres filas con las mismas columnas que la meta: id, name y status.
   const grainAt = [
     (i, t, on) => [(i + .5) / GRAINS, .5 + Math.sin(i * .5 - t * 5) * .45 * on],
     (i, t) => [.02 + .96 * dice(i + 1), dice(i * 3.1 + 7) + .08 * Math.sin(t * 1.4 + i)],
     (i, t) => { const h = i < 16 ? 0 : 1 + i % 4, a = i * 2.4 + t * (h ? .9 : -.6), R = h ? .16 : .34 + .12 * (i % 2); return [HUBS[h][0] + Math.cos(a) * R * .085, HUBS[h][1] + Math.sin(a) * R]; },
-    i => BAR_AT[i],
+    i => [CELLS[i % 13], Math.min(2, Math.floor(i / 13)) / 2],
   ];
   function drawLayer(p, now) {
     const t = still ? 0 : now / 1000, u = p.built ? 1 : Math.min(1, p.t / p.need), e = u * u * (3 - 2 * u), x = p.x + 6, w = p.w - 12, k = p.layer;
@@ -698,7 +698,7 @@
       const from = grainAt[k - 1](i, t, 1); return [gx + (from[0] + (to[0] - from[0]) * e) * gw, gy + (from[1] + (to[1] - from[1]) * e) * gh];
     };
     ctx.save();
-    // Las relaciones del modelo estrella, de cada dimensión al fact.
+    // Los cruces: cada fuente con la entidad del medio.
     if (k === 2 && e > .5) { ctx.globalAlpha *= (e - .5) * .8; ctx.strokeStyle = ACCENT; ctx.lineWidth = 1; ctx.beginPath(); HUBS.slice(1).forEach(([hx, hy]) => { ctx.moveTo(gx + gw * .5, gy + gh * .5); ctx.lineTo(gx + hx * gw, gy + hy * gh); }); ctx.stroke(); ctx.globalAlpha /= (e - .5) * .8; }
     ctx.globalAlpha *= .3 + .65 * e;
     for (let g = 0; g < 3; g++) { ctx.fillStyle = TINTS[g][0]; ctx.beginPath(); for (let i = g; i < GRAINS; i += 3) star4(...at(i), 2.3); ctx.fill(); }
