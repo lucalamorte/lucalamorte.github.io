@@ -171,7 +171,7 @@
       [...byRow.values()].forEach((row, r) => {
         // En escritorio el riel va bien separado del vidrio de las tarjetas (si no, parece su borde); en el celu, donde
         // corre por el costado, queda pegado como antes.
-        const gy = row[0].c.y - (W < 760 ? 16 : 34);
+        const gy = row[0].c.y - (W < 760 ? 16 : 27);
         frame = [r ? gy - 20 : box(section.firstElementChild).y, Math.max(...row.map(q => q.c.b))];
         // En el celu va una tarjeta por fila: la tarea queda sobre el bus y ↓ pasa de una tarjeta a la siguiente.
         if (W < 760 && row.length === 1) {
@@ -360,20 +360,111 @@
     ctx.fillStyle = color; ctx.fillText(t, x, y);
   }
   function dashedBox(x, y, w, h, r) { ctx.setLineDash([3, 7]); ctx.strokeStyle = 'rgba(94,234,212,.3)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.stroke(); ctx.setLineDash([]); }
-  // Las aristas como la pipeline: las que salen del nodo donde está el muñequito corren animadas; el resto, quietas.
+  // Las aristas: lo que falta recorrer es polvo de estrellas; lo recorrido, tres hebras de luz trenzadas (los colores
+  // del retrato) que se juntan en cada parada, con chispas corriendo hacia adelante. Las esquinas son curvas.
+  // Un codo es un nodo por el que se pasa de largo: ahí el camino dobla en vez de frenar.
+  const isBend = n => !n.task && !n.gate && !n.exit && n.links.length === 2;
+  const unit = (a, b) => { const l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(b.x - a.x) / l, (b.y - a.y) / l, l]; };
+  const radius = n => Math.min(28, unit(n, n.links[0])[2] / 2, unit(n, n.links[1])[2] / 2);
+  // El punto k (0 a 1) de la curva del codo n, viniendo de a y yendo a b, y hacia dónde apunta ahí.
+  const curve = (n, a, b, k) => {
+    const R = radius(n), [ax, ay] = unit(n, a), [bx, by] = unit(n, b), i = (1 - k) * (1 - k) * R, j = k * k * R;
+    return [n.x + ax * i + bx * j, n.y + ay * i + by * j, bx * k - ax * (1 - k), by * k - ay * (1 - k)];
+  };
+  // Dónde está el que viaja de a hacia b cuando lleva d de len: cerca de un codo, sobre la curva y no en la esquina.
+  const alongEdge = (a, b, d, len) => {
+    for (const [n, m, left, out] of [[b, a, len - d, false], [a, b, d, true]]) {
+      if (!isBend(n) || !n.links.includes(m) || left >= radius(n)) continue;
+      const other = n.links.find(q => q !== m), k = .5 * left / radius(n);
+      return out ? curve(n, other, m, .5 + k) : curve(n, m, other, .5 - k);
+    }
+    const u = Math.min(1, d / (len || 1));
+    return [a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u];
+  };
+  // Los tramos de parada a parada, ya con sus curvas, en puntos parejos: x, y, normal y distancia recorrida.
+  let runs = [], runsKey = '';
+  function dagRuns(nodes) {
+    const key = nodes.map(n => `${Math.round(n.x)},${Math.round(n.y)}`).join(' ');
+    if (key === runsKey) return runs;
+    runsKey = key; runs = [];
+    nodes.forEach((n, i) => {
+      if (isBend(n)) return;
+      n.links.forEach(m => {
+        if (nodes.indexOf(m) < i) return;
+        const path = [n, m];
+        while (isBend(path[path.length - 1])) { const c = path[path.length - 1]; path.push(c.links.find(q => q !== path[path.length - 2])); }
+        const pts = [], marks = [{ i, s: 0 }];
+        let len = 0;
+        const add = (x, y, dx, dy) => { const q = pts[pts.length - 1], l = Math.hypot(dx, dy) || 1; if (q) len += Math.hypot(x - q.x, y - q.y); pts.push({ x, y, nx: -dy / l, ny: dx / l, s: len }); };
+        for (let k = 1; k < path.length; k++) {
+          const a = path[k - 1], b = path[k], [ux, uy, l] = unit(a, b), from = k > 1 ? radius(a) : 0, to = l - (k < path.length - 1 ? radius(b) : 0);
+          for (let d = from, count = Math.max(1, Math.round((to - from) / 7)), c = 0; c <= count; c++, d = from + (to - from) * c / count) add(a.x + ux * d, a.y + uy * d, ux, uy);
+          if (k < path.length - 1) for (let c = 1; c < 8; c++) { add(...curve(b, a, path[k + 1], c / 8)); if (c === 4) marks.push({ i: nodes.indexOf(b), s: len }); }
+        }
+        marks.push({ i: nodes.indexOf(path[path.length - 1]), s: len });
+        runs.push({ pts, len, marks, end: path[path.length - 1], start: n });
+      });
+    });
+    return runs;
+  }
+  // Hasta qué nodo se llegó: volver para atrás no apaga lo ya recorrido.
+  let reach = 0;
+  const star4 = (x, y, r) => { ctx.moveTo(x, y - r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.quadraticCurveTo(x, y, x, y + r); ctx.quadraticCurveTo(x, y, x - r, y); ctx.quadraticCurveTo(x, y, x, y - r); };
+  const dice = k => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+  function drawEdges(nodes, now) {
+    const t = still ? 0 : now / 1000, amp = W < 760 ? 2.6 : 4, top = scrollY - 30, bottom = scrollY + H + 30;
+    if (P.rail) reach = Math.max(reach, nodes.indexOf(P.rail.at));
+    nodes.forEach((n, i) => { if (n.done) reach = Math.max(reach, i); });
+    const going = P.rail && P.rail.to ? nodes.indexOf(P.rail.to) : -1, px = P.x + S / 2, py = P.y + S / 2;
+    for (const run of dagRuns(nodes)) {
+      const shown = run.pts.filter(q => q.y > top && q.y < bottom);
+      if (!shown.length) continue;
+      // Hasta dónde está encendido: la última marca alcanzada o, si va avanzando por acá, hasta donde va el puntito.
+      let lit = 0;
+      for (const m of run.marks) if (m.i <= reach) lit = m.s;
+      const next = run.marks.find(m => m.i > reach);
+      if (next && next.i === going && run.marks[0].i <= reach) { let near = 1e9; for (const q of run.pts) { const d = Math.hypot(q.x - px, q.y - py); if (d < near) { near = d; run.head = q.s; } } lit = Math.max(lit, run.head); }
+      const shut = (run.start.gate && !gateOpen(run.start)) || (run.end.gate && !gateOpen(run.end));
+      // El polvo: tres grupos que titilan a destiempo, cada uno en un solo trazo.
+      if (lit < run.len) for (let g = 0; g < 3; g++) {
+        ctx.beginPath();
+        run.pts.forEach((q, k) => {
+          if (k % 3 !== g || q.s < lit + 6 || q.y < top || q.y > bottom) return;
+          const a = dice(k + run.len), b = dice(k * 1.7 + 3), off = (a - .5) * amp * 1.5;
+          star4(q.x + q.nx * off, q.y + q.ny * off, b > .86 ? 3.4 : 1 + b * 1.3);
+        });
+        ctx.fillStyle = TINTS[g][0]; ctx.globalAlpha = (shut ? .3 : .55) * (.75 + .25 * Math.sin(t * 1.6 + g * 2.1)); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      if (lit <= 0) continue;
+      const on = shown.filter(q => q.s <= lit);
+      if (on.length < 2) continue;
+      // Un resplandor ancho y muy tenue debajo: hace de brillo sin el costo de un desenfoque.
+      ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(94,234,212,.07)'; ctx.lineWidth = amp * 2.6;
+      ctx.beginPath(); on.forEach((q, k) => k ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke();
+      for (let g = 2; g >= 0; g--) {
+        ctx.beginPath();
+        on.forEach((q, k) => {
+          const pinch = Math.min(1, Math.min(q.s, lit - q.s) / 46), off = amp * pinch * (2 - pinch) * Math.sin(q.s / (30 + g * 5) + g * 2.1 - t * (1.5 + g * .25));
+          const x = q.x + q.nx * off, y = q.y + q.ny * off; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+        });
+        ctx.strokeStyle = TINTS[g][0]; ctx.globalAlpha = [.85, .4, .6][g]; ctx.lineWidth = g ? 1 : 1.4; ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      // Los datos que corren por adentro.
+      if (!still) for (let k = 0, gap = 150, d = (t * 70) % gap; d < lit; d += gap, k++) {
+        const q = run.pts.find(r => r.s >= d);
+        if (q && q.y > top && q.y < bottom) sparkle(q.x, q.y, 3.6, Math.min(1, Math.min(d, lit - d) / 24), t + k, k % 3);
+      }
+    }
+  }
   // Las tareas muestran su estado como en Airflow y las compuertas, cuántas de arriba ya corrieron.
   const gateOpen = n => n.gate.every(t => t.done);
   const dirOf = (n, m) => Math.abs(m.x - n.x) > Math.abs(m.y - n.y) ? (m.x < n.x ? 'left' : 'right') : (m.y < n.y ? 'up' : 'down');
   function drawDag(nodes, now) {
     const here = P.rail && !P.rail.to ? P.rail.at : null;
     ctx.lineCap = 'round';
-    nodes.forEach((n, i) => n.links.forEach(m => {
-      if (nodes.indexOf(m) < i) return;
-      const live = here && (here === n || here === m), shut = (n.gate && m.y > n.y && !gateOpen(n)) || (m.gate && n.y > m.y && !gateOpen(m));
-      ctx.beginPath(); ctx.moveTo(n.x, n.y); ctx.lineTo(m.x, m.y);
-      ctx.strokeStyle = shut ? 'rgba(148,163,184,.14)' : live ? 'rgba(94,234,212,.5)' : 'rgba(94,234,212,.2)'; ctx.lineWidth = 1;
-      ctx.stroke();
-    }));
+    drawEdges(nodes, now);
     for (const n of nodes) {
       if (n.task) {
         ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(n.x, n.y, 8, 0, Math.PI * 2);
@@ -385,9 +476,11 @@
         const open = gateOpen(n), done = n.gate.filter(t => t.done).length, k = n.nudge && now - n.nudge < 400 ? Math.sin((now - n.nudge) / 30) * 3 : 0;
         ctx.fillStyle = open ? ACCENT : INK; ctx.strokeStyle = open ? ACCENT : MUTED; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(n.x, n.y - 8); ctx.lineTo(n.x + 8, n.y); ctx.lineTo(n.x, n.y + 8); ctx.lineTo(n.x - 8, n.y); ctx.closePath(); ctx.fill(); ctx.stroke();
-        text(`all_success ${done}/${n.gate.length}`, n.x + 16 + k, n.y + 4, open ? ACCENT : MUTED);
+        // En la compu la trenza llega por la derecha: el cartel va debajo para no pisarla.
+        const ty = n.y + (W < 760 ? 4 : 24);
+        text(`all_success ${done}/${n.gate.length}`, n.x + 16 + k, ty, open ? ACCENT : MUTED);
         // Frenado en la compuerta cerrada: dice en claro qué falta (y abajo, las tareas pendientes titilan).
-        if (!open && here === n) { const left = n.gate.length - done; text(`${left} ${left === 1 ? 'card' : 'cards'} to read first ↑`, n.x + 16 + k, n.y + 22, ACCENT); }
+        if (!open && here === n) { const left = n.gate.length - done; text(`${left} ${left === 1 ? 'card' : 'cards'} to read first ↑`, n.x + 16 + k, ty + 18, ACCENT); }
       } else if (n.links.length > 2) { ctx.fillStyle = 'rgba(94,234,212,.6)'; ctx.beginPath(); ctx.arc(n.x, n.y, 3.5, 0, Math.PI * 2); ctx.fill(); }
     }
     // Por dónde se puede seguir desde el nodo donde está parado.
@@ -722,7 +815,8 @@
       // En el DAG de tarjetas ningún tramo tarda más de tres cuartos de segundo (en la compu y en el celu). El resto, a su ritmo.
       r.d += (r.at.dag && r.to.dag ? Math.max(RAIL, len / .75) : RAIL) * dt;
       const u = Math.min(1, r.d / (len || 1));
-      P.x = a.x + (b.x - a.x) * u - S / 2; P.y = a.y + (b.y - a.y) * u - S / 2; P.form = 'dot';
+      const [qx, qy] = r.live ? [a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u] : alongEdge(a, b, Math.min(r.d, len), len);
+      P.x = qx - S / 2; P.y = qy - S / 2; P.form = 'dot';
       // Lo de dbt lo dice ya en camino, a mitad del primer tramo después de la compuerta.
       if (r.dbt && u >= .5) { r.dbt = false; once('I ❤️ dbt. Raw in, clean out.'); }
       if (Math.random() < .7) trail.push({ x: P.x + S / 2 + (Math.random() - .5) * 6, y: P.y + S / 2 + (Math.random() - .5) * 6, vx: (Math.random() - .5) * 24, vy: (Math.random() - .5) * 24, t: 0, life: .5 + Math.random() * .5, r: 1.6 + Math.random() * 2.2, spin: Math.random() * 3, tint: tintOf(Math.random()) });
@@ -731,7 +825,8 @@
       // Después del acordeón el nodo quedó medido con el otro desplegable: se queda donde terminó el tramo.
       // Un desplegable puede haber quedado medido con el otro abierto: al llegar, su nodo toma el lugar real del título.
       if (n.fold) n.y = liveY(n);
-      if (live) P.x = n.x - S / 2; else onNode(n);
+      // En un codo no se pisa la esquina: queda en el medio de la curva, donde lo dejó el último paso.
+      if (live) P.x = n.x - S / 2; else if (!isBend(n)) onNode(n);
       if (n.exit) { P.rail = null; P.vy = 120; P.form = 'pk'; return; }
       // Si la tarea trae frase, un solo anillo cubre las dos cosas: la frase y la lectura.
       if (n.task && !n.fold && n.task.dataset.say) { once(n.task.dataset.say); if (!n.done) hold(n.need * 1000 + 500); }
@@ -1075,7 +1170,7 @@
   function reset() {
     try { sessionStorage.removeItem(SAVE); } catch (e) {}
     document.querySelectorAll(TASKS).forEach(el => el.classList.remove('read', 'lit'));
-    won = false; endAt = 0; lastSaid = null; said.clear(); P.fast = false; document.body.classList.remove('ran'); if (note) note.hidden = true; labels = []; P.ride = null; P.rail = null; P.dive = null; P.enter = null; P.grow = 0; P.form = 'pk'; P.vy = 0; P.on = null;
+    won = false; endAt = 0; reach = 0; lastSaid = null; said.clear(); P.fast = false; document.body.classList.remove('ran'); if (note) note.hidden = true; labels = []; P.ride = null; P.rail = null; P.dive = null; P.enter = null; P.grow = 0; P.form = 'pk'; P.vy = 0; P.on = null;
     keys = {}; mode = 'wait'; paused = false; tip = null;
     document.body.classList.remove('playing'); pad.hidden = true;
     document.documentElement.style.scrollBehavior = '';
